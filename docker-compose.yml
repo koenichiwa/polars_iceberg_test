@@ -2,7 +2,9 @@ services:
   spark-iceberg:
     image: tabulario/spark-iceberg
     container_name: spark-iceberg
-    build: spark/
+    build:
+      context: .
+      dockerfile: spark/Dockerfile
     networks:
       iceberg_net:
     depends_on:
@@ -10,7 +12,8 @@ services:
       - minio
     volumes:
       - ./warehouse:/home/iceberg/warehouse
-      - ./notebooks:/home/iceberg/notebooks/notebooks
+      - .:/app
+      - /app/.venv
     environment:
       - AWS_ACCESS_KEY_ID=admin
       - AWS_SECRET_ACCESS_KEY=password
