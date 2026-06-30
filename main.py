@@ -1,26 +1,18 @@
 import polars as pl
 from pyspark.sql import SparkSession
 from pyiceberg.catalog import load_catalog
-from pyspark.sql.types import StructType, StructField, LongType, StringType, DoubleType
+from pyspark.sql.types import StructType, StructField, LongType
 
 
 ICEBERG_SCHEMA = StructType(
     [
         StructField("a", LongType(), False),
-        StructField("b", StringType(), False),
-        StructField("c", DoubleType(), True),
     ]
 )
 
+ROW_COUNT = 100
 
-def create_data() -> pl.LazyFrame:
-    return pl.LazyFrame(
-        pl.int_range(0, 100, eager=True).shuffle().alias("a")
-    ).with_columns(
-        b=pl.col("a").cast(pl.String),
-        c=pl.col("a").cast(pl.Float64),
-    )
-
+CHUNK_SIZE = ROW_COUNT // 5
 
 def create_table() -> None:
     # Initialize SparkSession. Inside the container, this will automatically load
@@ -34,17 +26,15 @@ def create_table() -> None:
     # Create the table with NOT NULL constraints on identifier columns
     spark.sql("""
     CREATE TABLE demo.polars.test_table (
-        a bigint NOT NULL,
-        b string NOT NULL,
-        c double
+        a bigint NOT NULL
     ) USING iceberg
     """)
 
     # Set identifiers
-    spark.sql("ALTER TABLE demo.polars.test_table SET IDENTIFIER FIELDS a, b")
+    spark.sql("ALTER TABLE demo.polars.test_table SET IDENTIFIER FIELDS a")
 
     # Set write sort order
-    spark.sql("ALTER TABLE demo.polars.test_table WRITE ORDERED BY a, b")
+    spark.sql("ALTER TABLE demo.polars.test_table WRITE ORDERED BY a")
 
 
 def merge_into_table(data: pl.DataFrame) -> None:
@@ -60,9 +50,17 @@ def merge_into_table(data: pl.DataFrame) -> None:
     spark.sql("""
     MERGE INTO demo.polars.test_table t
     USING temp_updates s
-    ON t.a = s.a AND t.b = s.b
-    WHEN NOT MATCHED THEN INSERT (a, b, c) VALUES (s.a, s.b, s.c)
+    ON t.a = s.a
+    WHEN NOT MATCHED THEN INSERT (a) VALUES (s.a)
     """)
+
+
+def populate_table() -> None:
+    lf_sample = pl.LazyFrame(pl.int_range(0, ROW_COUNT, eager=True).shuffle().alias("a"))
+
+    dfs = lf_sample.collect_batches(chunk_size=CHUNK_SIZE)
+    for df in dfs:
+        merge_into_table(df)
 
 
 def fetch_data() -> pl.LazyFrame:
@@ -96,21 +94,21 @@ def fetch_data() -> pl.LazyFrame:
 
 def main():
     create_table()
-    lf_expected = create_data()
-
-    dfs = lf_expected.collect_batches(chunk_size=20)
-    for df in dfs:
-        merge_into_table(df)
+    populate_table()
 
     lf_actual = fetch_data()
-    df = lf_actual.collect()
 
-    pl.Config.set_tbl_rows(100)
-    print(df)
+    df_actual = lf_actual.collect()
 
-    # Assertions
-    assert df.is_sorted(["a", "b"]), "Data is not sorted by key columns a and b!"
-    print("Assertion passed: DataFrame is sorted by identifier columns 'a' and 'b'!")
+    print(f"Dataframe is sorted: {df_actual.is_sorted('a')}") # Fails
+
+    dfs = df_actual.iter_slices(n_rows=CHUNK_SIZE)
+
+    for df in dfs:
+        print(f"Batch is sorted: {df.is_sorted('a')}") # Passes
+
+    pl.Config.set_tbl_rows(ROW_COUNT)
+    print(df_actual)
 
 
 if __name__ == "__main__":

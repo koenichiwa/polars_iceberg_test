@@ -13,7 +13,6 @@ services:
     volumes:
       - ./warehouse:/home/iceberg/warehouse
       - .:/app
-      - /app/.venv
     environment:
       - AWS_ACCESS_KEY_ID=admin
       - AWS_SECRET_ACCESS_KEY=password
